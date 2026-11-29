@@ -59,12 +59,19 @@ final class ExampleExtension implements HatfieldExtensionInterface
 | `registerSessionDeletedHook` | Permanent local deletion completed (captured target identity) |
 | `registerBeforeCompactionHook` | Compaction contribution/trim |
 | `sessionEvents` | Read canonical session events |
-| `session` + `Session\Event` subscribers | Selected interactive session and its live events |
+| `session` + `Session\Event` subscribers | Selected interactive session, its live events, and `sendMessage` automatic messages |
 | `isChildRun` | Host-owned session/native-child identity: child vs main run; unknown identity throws |
 | `agent` / extension-agent jobs | Isolated agent calls + async jobs |
 | `tools` | Standalone noninteractive invocation of registered tools |
 | `notifyOwner` | Attributed notification through the owner mailbox |
 | `registerRecurringJobSource` | Extension-owned recurring jobs on Symfony Scheduler |
+
+Tool handlers can return `Tool\DTO\ToolResponseDTO(content, structuredContent, isError)`.
+Use `structuredContent` for a string-keyed map and `content` for independent presentation
+parts, not a serialized copy of the map. `null` means absent; `[]` is a present empty map.
+Existing handler return forms remain supported. Registered calls expose the same map on
+`ToolInvocationResultDTO::structuredContent`, independently of `content` and `text`.
+
 
 Focused references: [extension-api-tools.md](extension-api-tools.md),
 [extension-api-runtime.md](extension-api-runtime.md),

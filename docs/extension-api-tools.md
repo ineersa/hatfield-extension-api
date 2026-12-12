@@ -1,6 +1,6 @@
 ---
 builtin: true
-description: Registering extension tools, handlers, hooks, rewrites, results, and approvals.
+description: Read when registering an extension tool, writing its handlers, hooks, rewrites, results or approval behavior, or notifying the owner.
 ---
 
 # Registering Extension Tools
@@ -26,37 +26,29 @@ $api->registerTool(new ToolRegistrationDTO(
 ));
 ```
 
-`outputSchema` is an optional JSON Schema for the tool's `structuredContent`, the
-value a code-mode script receives from the tool's function. The model reads `content`; the
-schema is appended to the tool description it sees. With a declared schema,
-the function returns `structuredContent` as-is, including `null`. Without one, it
-returns `structuredContent` when present, otherwise the tool's text. A tool that
-can return a structured `null` must declare a schema for scripts to receive
-`null` rather than text. The host does not validate native extension results
+How the model reaches the tool depends on the session's
+[tool surface](https://github.com/ineersa/agent-core/blob/main/docs/tools.md#tool-surfaces):
+
+- `cli` (the default): the tool is not offered to the model directly. The model
+  runs it from bash as `hatfield tools my_tool --path …`, one flag per top-level
+  property of `parametersJsonSchema`. It learns the tool from a line of the system
+  prompt's `<hatfield_cli>` section built from that schema and the first sentence of `description`, so
+  make that sentence say what the tool does. `promptSummary` and `promptGuidelines`
+  appear only where the tool is offered directly.
+- `direct` (and every ACP session): the tool is declared with its schema, and
+  `promptSummary` and `promptGuidelines` go into the system prompt.
+
+A `hatfield tools` call cannot ask a human. A tool call hook that would send the call
+for approval denies it instead, with the hook's message, so a tool that needs approval
+only runs on `direct`. On `cli`, `read`, `write` and `edit` are not offered and the
+model edits files through bash, so hooks for those tools do not fire there.
+
+`outputSchema` is an optional JSON Schema for the tool's `structuredContent`. The
+model reads `content`; the schema is appended to the tool description it sees. With a
+declared schema, `hatfield tools` prints a successful call's `structuredContent` as
+JSON, including `null`. Without one, it prints `structuredContent` when present,
+otherwise the tool's text. The host does not validate native extension results
 against the schema.
-
-`runtimeDefinition` optionally gives the tool a function of the same name in
-code-mode scripts. It is hand-written PHP: a docblock for the model (what the tool
-does, how to use it, and `@return` with the value a script receives) followed by one
-signature line `function <tool name>(…)`, with no body and no return type. Name the
-parameters like the schema properties, and default optional ones to `null`: a
-`null` argument is omitted from the call. The host adds the body, which calls the
-tool as a nested call with the same validation, hooks and errors. A tool without a
-definition has no function and, with code mode on, is not reachable at all:
-scripts call MCP tools only through `mcp_tool()`. A declaration that does not
-compile throws its error when the function is called; one whose name is already
-a PHP function is left out. Keep the definition in step with the tool's parameters and result.
-
-```php
-runtimeDefinition: <<<'PHP'
-    /**
-     * Do the thing for $id.
-     *
-     * @return array{id: string, done: bool}
-     */
-    function my_tool(string $id, ?int $limit = null)
-    PHP,
-```
 
 Handlers implement one of:
 
@@ -68,19 +60,15 @@ Handlers implement one of:
 `ToolInvocationContextDTO` carries `runId`, optional `cancellationToken`
 (`ToolCancellationTokenInterface::isCancellationRequested()`) and optional
 `timeoutSeconds`. Poll the token during long work; the host cannot preempt PHP
-handlers. Return `Tool\DTO\ToolResponseDTO` for native results. Its `content` is
-what the model reads. Its optional `structuredContent` is any JSON value (a map, a
-list, or a scalar) for scripts and extensions: `null` is absent; `[]` is a present
+handlers. Return `Tool\DTO\ToolResponseDTO` for native results. Its `content` is a list
+of blocks that the model reads, such as `[['type' => 'text', 'text' => 'Done.']]`. Its optional `structuredContent` is any JSON value (a map, a
+list, or a scalar) for the `hatfield` CLI and extensions: `null` is absent; `[]` is a present
 empty value. The model receives `structuredContent` as JSON only when `content` has
 no text, so keep model-facing text in `content`, not a serialized copy. Legacy
 return forms (including strings and arrays) remain supported. Output capping
 happens after execution and covers both fields. Registered calls expose the value
-separately on `ToolInvocationResultDTO::structuredContent`. A code-mode
-function returns a present value as-is, including when `isError` is true, and returns
-`null` for a successful result without a value when the tool declares an
-`outputSchema`. Otherwise a successful typed
-result returns its newline-joined text parts, or `''` for no text. Error results without structured content and execution exceptions still
-throw.
+separately on `ToolInvocationResultDTO::structuredContent`. A failed result reaches
+a `hatfield tools` call as its error text, structured content or not.
 
 ## Hook interfaces
 
@@ -92,8 +80,9 @@ throw.
 | `registerToolResultHook` | `ToolResultHookInterface` | `onToolResult(ToolResultContextDTO): ToolResultDecisionDTO` |
 
 `ToolCallContextDTO` has `toolCallId`, `toolName`, `arguments`, `orderIndex`,
-nullable `runId`, `turnNo`, `cwd`, and `metadata`. `ToolResultContextDTO` adds
-`isError`, `content` blocks and `details` (no `orderIndex`).
+nullable `runId`, `turnNo` and `cwd`, and `metadata` (an array, default `[]`).
+`ToolResultContextDTO` has `toolCallId`, `toolName`, `arguments`, `isError`, `content` blocks,
+`details`, `structuredContent`, nullable `runId`, `turnNo` and `cwd`, and `metadata` (no `orderIndex`).
 
 ## Tool-call hooks
 
@@ -125,8 +114,6 @@ see them. Hooks for the exact name run first, then `'*'` hooks, each group in re
 order; each receives the latest arguments. Return the full rewritten map, or `null` to leave it unchanged.
 Rewrite contexts set only `toolCallId`, `toolName`, `arguments` and `orderIndex`.
 
-### Argument shapes
-
 Rewrite and result hooks receive the flat provider-visible argument map (typed built-ins and raw dynamic tools alike); rewrite hooks must return the same flat shape.
 
 ## Tool-result hooks
@@ -136,7 +123,7 @@ Rewrite and result hooks receive the flat provider-visible argument map (typed b
 ?array $content, ?array $details)`; later hooks see the replaced values. A throwing
 result hook is logged and skipped. The context exposes the canonical
 `structuredContent` (any JSON value) separately from `content` and `details`:
-`null` means absent, and `[]` means a present empty value. Replacing `content` clears the map for later
+`null` means absent, and `[]` means a present empty value. Replacing `content` sets `structuredContent` to `null` for later
 hooks, without changing the live result.
 
 **Host behavior today is observational:** Symfony AI `ToolCallSucceeded` / `ToolCallFailed`
@@ -157,7 +144,7 @@ See also [extension-api.md](extension-api.md) and [extension-api-runtime.md](ext
 
 `ExtensionApiInterface::tools()->invoke(ToolInvocationRequestDTO)` executes a registered tool through the current owner's native tool policy and result processors. Requests carry owner run ID, stable invocation ID, tool name, arguments and optional `retainOutput`. Invocation is synchronous and noninteractive. It cannot detach, launch deferred child work, or ask for human input. Approval-required operations are denied. Results expose processed content, model-facing text, cancellation and structured output references. Retained files belong to the session and survive provisional output cleanup. This capability does not promise exactly-once execution.
 
-`notifyOwner(OwnerNotificationDTO)` submits text through the canonical background-completion mailbox. The notification identity is idempotent at admission. An interrupted invocation must set `interrupted`; native admission and consumption retire interrupted notifications without reviving the owner. Notification delivery does not imply immediate model execution.
+`notifyOwner(OwnerNotificationDTO)` submits text through the canonical background-completion mailbox. Build it as `new OwnerNotificationDTO(runId: $runId, identity: $identity, text: $text)`, where `runId` is the owner run and `identity` and `text` must be non-blank. The notification identity is idempotent at admission. An interrupted invocation must set `interrupted`; native admission and consumption retire interrupted notifications without reviving the owner. Notification delivery does not imply immediate model execution.
 
 `registerRecurringJobSource($sourceId, $source)` contributes extension-owned definitions to Symfony Scheduler; `$sourceId` must be unique and nonempty. The host periodically calls `RecurringJobSourceInterface::jobs(string $runId)` with the session run ID. Sources return `RecurringJobDTO(id, handlerId, payload, every, from, until)`: a stable ID, a handler registered with `registerExtensionAgentJobHandler()`, a JSON-safe payload, a Symfony Scheduler interval such as `'10 minutes'`, and a lifetime. Jobs are skipped before `from` and from `until`; the first eligible occurrence runs on discovery. The handler must belong to the same enabled extension. Due occurrences use the existing extension-job worker on the tool transport; ordinary extension-agent dispatch retains its dedicated transport. Registration installs reconciliation only when an enabled extension contributes a source.
 

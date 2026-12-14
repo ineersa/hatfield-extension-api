@@ -116,16 +116,18 @@ prompts or commands). A zero count means none; `null` counts or schedules mean
 inventory is unavailable. Each call reads storage, so do not call it in a loop.
 Other processes have no selected session.
 
-`getContextUsage(): ?SessionContextUsageDTO` reads the same live state as the
-footer and `/usage`: nullable `model` (footer name), `contextTokens` (latest-turn
-input tokens, not cumulative totals), and `contextWindow`. Unknown values are
-null. The DTO is in `Session\DTO`. No provider calls or transcript reads occur;
+`getContextUsage(): ?SessionContextUsageDTO` reports the answering model’s short
+name during a live stream, otherwise the selected model’s short name (`model`).
+`contextTokens` counts input tokens from the latest measured turn, not a live
+estimate or cumulative total. `contextWindow` is null while a different model
+answers. Unknown values are null. The DTO is in `Session\DTO`. No provider calls or transcript reads occur;
 the result is null outside a matching selected interactive session.
 
 `sendMessage(SessionMessageDTO)` delivers a model-visible message to the
 selected session as a follow-up, the path of typed input: an idle or
 cancelled session starts a turn, and an active one receives it at its next
-safe boundary. Like typed input, it continues from a `/history` selection and
+safe boundary. While a question or approval is pending, the message stays
+queued. It cannot answer or dismiss the request. Like typed input, it continues from a `/history` selection and
 discards the turns after it. The model receives only `text`, as a user-role
 message without prompt-template expansion; write it so the model can tell who
 sent it. It is not human input and confers no authority. The transcript shows

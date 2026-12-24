@@ -72,6 +72,10 @@ happens after execution and covers both fields. Registered calls expose the valu
 separately on `ToolInvocationResultDTO::structuredContent`. A failed result reaches
 a `hatfield tools` call as its error text, structured content or not.
 
+A returned array is always data, whatever keys it contains; a tool cannot ask the user
+by its result. To have the user approve a call, use `requireApproval()` in a
+[tool-call hook](#tool-call-hooks).
+
 ## Hook interfaces
 
 | Register with | Implement | Method |
@@ -108,7 +112,7 @@ Allow runs the original call without an extra model turn. Returning
 ## Argument rewrites
 
 `registerToolCallRewriteHook($toolName, $hook)` adjusts arguments for one tool name, or
-for every tool with `'*'`, before tool-call hooks (including SafeGuard) and the handler
+for every tool with `'*'`, before tool-call policy hooks and the handler
 see them. Hooks for the exact name run first, then `'*'` hooks, each group in registration
 order; each receives the latest arguments. Return the full rewritten map, or `null` to leave it unchanged.
 Rewrite contexts set only `toolCallId`, `toolName`, `arguments` and `orderIndex`.
